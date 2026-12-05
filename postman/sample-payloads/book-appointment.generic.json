@@ -1,0 +1,12 @@
+{
+  "action": "book_appointment",
+  "args": {
+    "start": "2026-12-15T10:00",
+    "service": "cleaning",
+    "first_name": "Jordan",
+    "last_name": "Rivera",
+    "phone": "(512) 555-0198",
+    "email": "jordan.rivera@example.com",
+    "notes": "Sensitivity on lower left side"
+  }
+}

@@ -1,0 +1,283 @@
+{
+  "info": {
+    "name": "AI Receptionist \u2013 n8n Webhook",
+    "description": "Tests for the n8n receptionist webhook. Set the baseUrl variable to your n8n webhook base, e.g. https://your-instance.app.n8n.cloud/webhook (use /webhook-test while the workflow is in test mode).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://YOUR-N8N-INSTANCE/webhook"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Check availability (generic)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Responds under 3s (voice latency budget)', () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+              "const b = pm.response.json();",
+              "pm.test('ok is true', () => pm.expect(b.ok).to.eql(true));",
+              "pm.test('Offers at most 3 slots', () => pm.expect(b.data.offered.length).to.be.at.most(3));",
+              "if (b.data.offered.length) pm.collectionVariables.set('firstSlot', b.data.offered[0]);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"check_availability\",\n  \"args\": { \"date\": \"2026-12-15\", \"service\": \"cleaning\" }\n}\n",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/receptionist",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "receptionist"
+          ]
+        }
+      }
+    },
+    {
+      "name": "2. Book appointment (generic)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Responds under 3s (voice latency budget)', () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+              "const b = pm.response.json();",
+              "pm.test('Booked or conflict handled', () => pm.expect(b.ok === true || b.data.conflict === true).to.be.true);",
+              "pm.test('Reply is speakable text', () => pm.expect(b.reply).to.be.a('string').and.not.include('{'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"book_appointment\",\n  \"args\": {\n    \"start\": \"2026-12-15T10:00\",\n    \"service\": \"cleaning\",\n    \"first_name\": \"Jordan\",\n    \"last_name\": \"Rivera\",\n    \"phone\": \"(512) 555-0198\",\n    \"email\": \"jordan.rivera@example.com\",\n    \"notes\": \"Sensitivity on lower left side\"\n  }\n}\n",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/receptionist",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "receptionist"
+          ]
+        }
+      }
+    },
+    {
+      "name": "3. Book again \u2013 same slot (expect conflict)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Responds under 3s (voice latency budget)', () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+              "const b = pm.response.json();",
+              "pm.test('Double booking prevented', () => pm.expect(b.data.conflict).to.eql(true));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"book_appointment\",\n  \"args\": {\n    \"start\": \"2026-12-15T10:00\",\n    \"service\": \"cleaning\",\n    \"first_name\": \"Jordan\",\n    \"last_name\": \"Rivera\",\n    \"phone\": \"(512) 555-0198\",\n    \"email\": \"jordan.rivera@example.com\",\n    \"notes\": \"Sensitivity on lower left side\"\n  }\n}\n",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/receptionist",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "receptionist"
+          ]
+        }
+      }
+    },
+    {
+      "name": "4. Book appointment (Vapi tool-call format)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Responds under 3s (voice latency budget)', () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+              "const b = pm.response.json();",
+              "pm.test('Vapi results shape', () => { pm.expect(b.results).to.be.an('array'); pm.expect(b.results[0].toolCallId).to.eql('call_demo_001'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"message\": {\n    \"type\": \"tool-calls\",\n    \"toolCallList\": [\n      {\n        \"id\": \"call_demo_001\",\n        \"type\": \"function\",\n        \"function\": {\n          \"name\": \"book_appointment\",\n          \"arguments\": {\n            \"start\": \"2026-12-15T11:30\",\n            \"service\": \"checkup\",\n            \"first_name\": \"Sam\",\n            \"last_name\": \"Okafor\",\n            \"phone\": \"5125550176\",\n            \"email\": \"sam.okafor@example.com\"\n          }\n        }\n      }\n    ]\n  }\n}\n",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/receptionist",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "receptionist"
+          ]
+        }
+      }
+    },
+    {
+      "name": "5. Invalid request (validation)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Responds under 3s (voice latency budget)', () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+              "const b = pm.response.json();",
+              "pm.test('ok is false', () => pm.expect(b.ok).to.eql(false));",
+              "pm.test('Lists several problems', () => pm.expect(b.data.errors.length).to.be.at.least(3));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"book_appointment\",\n  \"args\": { \"start\": \"2026-12-20T10:00\", \"service\": \"root canal\", \"first_name\": \"Alex\", \"phone\": \"555\", \"email\": \"alex@\" }\n}\n",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/receptionist",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "receptionist"
+          ]
+        }
+      }
+    },
+    {
+      "name": "6. Check availability (Retell custom-function format)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Responds under 3s (voice latency budget)', () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+              "const b = pm.response.json();",
+              "pm.test('Retell result is a sentence', () => pm.expect(b.result).to.be.a('string'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"call\": { \"call_id\": \"retell_demo_001\", \"call_type\": \"web_call\", \"agent_id\": \"agent_demo\" },\n  \"name\": \"check_availability\",\n  \"args\": { \"date\": \"2026-12-16\", \"service\": \"checkup\" }\n}\n",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/receptionist",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "receptionist"
+          ]
+        }
+      }
+    }
+  ]
+}

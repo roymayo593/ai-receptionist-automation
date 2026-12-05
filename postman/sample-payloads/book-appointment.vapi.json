@@ -1,0 +1,22 @@
+{
+  "message": {
+    "type": "tool-calls",
+    "toolCallList": [
+      {
+        "id": "call_demo_001",
+        "type": "function",
+        "function": {
+          "name": "book_appointment",
+          "arguments": {
+            "start": "2026-12-15T11:30",
+            "service": "checkup",
+            "first_name": "Sam",
+            "last_name": "Okafor",
+            "phone": "5125550176",
+            "email": "sam.okafor@example.com"
+          }
+        }
+      }
+    ]
+  }
+}

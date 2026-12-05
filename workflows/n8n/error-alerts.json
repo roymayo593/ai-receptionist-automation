@@ -1,0 +1,56 @@
+{
+  "id": "mgdErrorAlerts01",
+  "name": "AI Receptionist – Error Alerts",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "81f8692e-1595-4ee0-a44d-b004c9b37cfc",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#ops-alerts",
+          "mode": "name"
+        },
+        "text": "=:rotating_light: *n8n workflow failed*\n*Workflow:* {{ $json.workflow.name }}\n*Node:* {{ $json.execution.lastNodeExecuted }}\n*Error:* {{ $json.execution.error.message }}\n*Execution:* {{ $json.execution.url }}\nSee docs/05-troubleshooting-guide.md",
+        "otherOptions": {}
+      },
+      "id": "bdaccfdb-57f9-475e-ad8c-92e95b010f1a",
+      "name": "Alert Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Alert Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

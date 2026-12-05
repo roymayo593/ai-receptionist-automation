@@ -1,0 +1,596 @@
+{
+  "id": "mgdReceptionist1",
+  "name": "AI Receptionist – Booking",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "receptionist",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a721245f-cbee-40b7-a2cb-2faa3cfe5c0c",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "b2c541b7-f335-4fd2-9092-fb6a27c5abdb"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Code node: \"Normalize Request\" (mode: Run Once for All Items)\n// Accepts a Retell custom-function payload, a Vapi \"tool-calls\" payload,\n// or a generic {action, args} body (Postman),\n// validates it, and outputs one clean item for the rest of the workflow.\n// Luxon's DateTime is available globally in n8n Code nodes.\n\nconst TZ = 'America/Chicago';\nconst SERVICES = { checkup: 30, cleaning: 60, whitening: 90, consultation: 30, emergency: 30 };\n// Luxon weekday: 1 = Monday ... 7 = Sunday. [openHour, closeHour] or null = closed.\nconst HOURS = { 1: [9, 17], 2: [9, 17], 3: [9, 17], 4: [9, 19], 5: [9, 17], 6: [9, 13], 7: null };\nconst MAX_DAYS_AHEAD = 60;\n// Twilio trial accounts reject custom SMS text (error 572006) and only accept\n// predefined template names. true = send Twilio's appointment-reminder sample;\n// false = send our custom confirmation (requires an upgraded Twilio account).\nconst TWILIO_TRIAL_MODE = true;\n\nconst body = $input.first().json.body || {};\nconst errors = [];\nlet action, args = {}, toolCallId = null, source = 'generic';\n\n// 1. Detect payload format\nconst toolCall = body.message?.toolCallList?.[0] || body.message?.toolCalls?.[0];\nif (toolCall) {\n  source = 'vapi';\n  toolCallId = toolCall.id;\n  action = toolCall.function?.name;\n  const raw = toolCall.function?.arguments;\n  if (typeof raw === 'string') {\n    try { args = JSON.parse(raw); } catch (e) { errors.push('I had trouble reading those details.'); }\n  } else {\n    args = raw || {};\n  }\n} else if (body.name && body.args && body.call) {\n  // Retell custom function: { name, args, call: { call_id, ... } }\n  source = 'retell';\n  action = body.name;\n  args = body.args;\n  toolCallId = body.call.call_id || null;\n} else {\n  action = body.action;\n  args = body.args || {};\n}\n\nconst ACTIONS = ['check_availability', 'book_appointment'];\nif (!ACTIONS.includes(action)) errors.push(`Unknown request type \"${action}\".`);\n\n// 2. Service\nconst service = String(args.service || '').toLowerCase().trim();\nconst durationMin = SERVICES[service];\nif (!durationMin) errors.push('Please tell me which service the visit is for: checkup, cleaning, whitening, consultation or emergency.');\n\n// 3. Phone → E.164 (US default)\nfunction normalizePhone(p) {\n  if (!p) return null;\n  const s = String(p).trim();\n  const digits = s.replace(/\\D/g, '');\n  if (s.startsWith('+') && digits.length >= 8 && digits.length <= 15) return '+' + digits;\n  if (digits.length === 10) return '+1' + digits;\n  if (digits.length === 11 && digits.startsWith('1')) return '+' + digits;\n  return null;\n}\n\nconst now = DateTime.now().setZone(TZ);\nlet rangeStart = null, rangeEnd = null, patient = null;\n\nif (action === 'check_availability') {\n  const day = DateTime.fromISO(String(args.date || ''), { zone: TZ });\n  if (!day.isValid) {\n    errors.push('I need a date to check, for example next Tuesday.');\n  } else if (day.endOf('day') < now) {\n    errors.push('That date is in the past. Which upcoming day works for you?');\n  } else if (day > now.plus({ days: MAX_DAYS_AHEAD })) {\n    errors.push(`We book up to ${MAX_DAYS_AHEAD} days ahead. Could you pick an earlier date?`);\n  } else {\n    const hours = HOURS[day.weekday];\n    if (!hours) {\n      errors.push('We are closed on Sundays. Would Saturday morning or Monday work instead?');\n    } else {\n      rangeStart = day.set({ hour: hours[0], minute: 0, second: 0, millisecond: 0 });\n      rangeEnd = day.set({ hour: hours[1], minute: 0, second: 0, millisecond: 0 });\n    }\n  }\n}\n\nif (action === 'book_appointment') {\n  const start = DateTime.fromISO(String(args.start || ''), { zone: TZ });\n  if (!start.isValid) {\n    errors.push('I need the appointment time to book it.');\n  } else if (durationMin) {\n    const end = start.plus({ minutes: durationMin });\n    const hours = HOURS[start.weekday];\n    if (start < now) errors.push('That time has already passed.');\n    else if (!hours || start.hour < hours[0] || end > start.set({ hour: hours[1], minute: 0 }))\n      errors.push('That time is outside our opening hours.');\n    else { rangeStart = start; rangeEnd = end; }\n  }\n\n  const phone = normalizePhone(args.phone);\n  if (!phone) errors.push('Could you repeat your mobile number, including the area code?');\n\n  const email = String(args.email || '').trim().toLowerCase();\n  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email)) errors.push('Could you spell your email address for me again?');\n\n  const firstName = String(args.first_name || '').trim();\n  const lastName = String(args.last_name || '').trim();\n  if (!firstName || !lastName) errors.push('Could I get your first and last name?');\n\n  patient = { firstName, lastName, phone, email, notes: String(args.notes || '').slice(0, 300) };\n}\n\nlet smsBody = null;\nif (action === 'book_appointment' && rangeStart && patient) {\n  smsBody = TWILIO_TRIAL_MODE\n    ? 'sms_appointment_reminders'\n    : `Hi ${patient.firstName}, your ${service} at Maple Grove Dental is confirmed for ` +\n      `${rangeStart.toFormat(\"ccc LLL d 'at' h:mm a\")}. Reply C to cancel or call (512) 555-0142. Reply STOP to opt out.`;\n}\n\nreturn [{\n  json: {\n    valid: errors.length === 0,\n    errors,\n    action,\n    source,\n    toolCallId,\n    service,\n    durationMin: durationMin || null,\n    timezone: TZ,\n    rangeStart: rangeStart ? rangeStart.toISO() : null,\n    rangeEnd: rangeEnd ? rangeEnd.toISO() : null,\n    patient,\n    smsBody,\n  },\n}];\n"
+      },
+      "id": "710b5ae6-0c14-4522-bb4d-a2d677e4fcf7",
+      "name": "Normalize Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "1e2b4c84-a5a7-4396-aa9c-7b4c5b5bc220",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e6104b0f-867b-44ed-b5d6-87b68ac7cb47",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validation failed: return the problems as a sentence the agent can say.\nconst r = $('Normalize Request').first().json;\nreturn [{ json: { ok: false, reply: r.errors.join(' '), data: { errors: r.errors } } }];"
+      },
+      "id": "25df344e-2b5f-4fdd-ad21-2522b5f70d90",
+      "name": "Build Error Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "5825b7a6-079e-460f-8ace-476e8c692ac2",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "check_availability",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "check_availability"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "651f4337-9274-4bc6-88af-809ca81a6a2b",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "book_appointment",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "book_appointment"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1786030e-8873-45d5-8c65-4d064b6970ef",
+      "name": "Route by Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $json.rangeStart }}",
+        "timeMax": "={{ $json.rangeEnd }}",
+        "options": {
+          "singleEvents": true
+        }
+      },
+      "id": "adeb5652-32e8-4ded-84ca-3809c958b9a9",
+      "name": "Get Day Events",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        880,
+        140
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Code node: \"Compute Free Slots\" (mode: Run Once for All Items)\n// Input: Google Calendar events for the requested day (may be one empty item).\n// Output: up to 3 well-spread free slots, plus the full list.\n\nconst req = $('Normalize Request').first().json;\nconst TZ = req.timezone;\nconst STEP_MIN = 30;       // slot grid\nconst MIN_NOTICE_HOURS = 2;\n\nconst busy = $input.all()\n  .map(i => i.json)\n  .filter(e => e && e.start && e.status !== 'cancelled' && e.transparency !== 'transparent')\n  .map(e => ({\n    s: DateTime.fromISO(e.start.dateTime || e.start.date, { zone: TZ }),\n    e: DateTime.fromISO(e.end.dateTime || e.end.date, { zone: TZ }),\n  }));\n\nconst open = DateTime.fromISO(req.rangeStart, { zone: TZ });\nconst close = DateTime.fromISO(req.rangeEnd, { zone: TZ });\nconst earliest = DateTime.now().setZone(TZ).plus({ hours: MIN_NOTICE_HOURS });\n\nconst free = [];\nfor (let t = open; t.plus({ minutes: req.durationMin }) <= close; t = t.plus({ minutes: STEP_MIN })) {\n  const end = t.plus({ minutes: req.durationMin });\n  if (t < earliest) continue;\n  if (busy.some(b => t < b.e && end > b.s)) continue;\n  free.push(t);\n}\n\nconst pick = free.length <= 3\n  ? free\n  : [free[0], free[Math.floor(free.length / 2)], free[free.length - 1]];\n\nconst say = t => t.toFormat('h:mm a').replace(':00', '');\nconst dayName = open.toFormat('cccc, LLLL d');\n\nconst reply = free.length === 0\n  ? `I'm sorry, there are no ${req.service} openings on ${dayName}. Would you like me to check another day?`\n  : `On ${dayName} I have ${pick.map(say).join(', ').replace(/, ([^,]*)$/, ' or $1')}. Which works best?`;\n\nreturn [{\n  json: {\n    ok: true,\n    reply,\n    data: {\n      date: open.toISODate(),\n      service: req.service,\n      offered: pick.map(t => t.toFormat(\"yyyy-LL-dd'T'HH:mm\")),\n      allFree: free.map(t => t.toFormat(\"yyyy-LL-dd'T'HH:mm\")),\n    },\n  },\n}];\n"
+      },
+      "id": "5b3b1a86-f3a4-4657-a0af-6e016d4c2cee",
+      "name": "Compute Free Slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $json.rangeStart }}",
+        "timeMax": "={{ $json.rangeEnd }}",
+        "options": {
+          "singleEvents": true
+        }
+      },
+      "id": "39f0498f-7c90-4a48-b902-8f51a712c421",
+      "name": "Get Events In Slot",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        880,
+        380
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Code node: \"Detect Conflict\" (mode: Run Once for All Items)\n// Collapses the calendar lookup for the requested slot into a single yes/no.\n\nconst busy = $input.all()\n  .map(i => i.json)\n  .filter(e => e && e.start && e.status !== 'cancelled' && e.transparency !== 'transparent');\n\nreturn [{ json: { conflict: busy.length > 0, conflictingEvents: busy.length } }];\n"
+      },
+      "id": "3fda77c6-6c91-4532-a0ee-7b39bb63110a",
+      "name": "Detect Conflict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "364416b5-c6c9-40c1-abc2-35cc11b6b848",
+              "leftValue": "={{ $json.conflict }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04c6950c-a80e-4dd7-a75b-3b5a0125b229",
+      "name": "Slot Free?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $('Normalize Request').first().json;\nreturn [{ json: { ok: false, reply: 'I am sorry, that time was just taken. Would you like me to check other times that day?',\n  data: { conflict: true, requestedStart: r.rangeStart } } }];"
+      },
+      "id": "0bac87f0-1110-4019-8e01-87b1d3089201",
+      "name": "Build Conflict Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "start": "={{ $('Normalize Request').first().json.rangeStart }}",
+        "end": "={{ $('Normalize Request').first().json.rangeEnd }}",
+        "additionalFields": {
+          "summary": "={{ $('Normalize Request').first().json.service.toUpperCase() }} – {{ $('Normalize Request').first().json.patient.firstName }} {{ $('Normalize Request').first().json.patient.lastName }}",
+          "description": "=Booked by AI receptionist\nPhone: {{ $('Normalize Request').first().json.patient.phone }}\nEmail: {{ $('Normalize Request').first().json.patient.email }}\nNotes: {{ $('Normalize Request').first().json.patient.notes }}"
+        }
+      },
+      "id": "e03c4853-f3e5-4485-8d9a-a028e1c27d34",
+      "name": "Create Calendar Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "appToken",
+        "resource": "contact",
+        "operation": "upsert",
+        "email": "={{ $('Normalize Request').first().json.patient.email }}",
+        "additionalFields": {
+          "firstName": "={{ $('Normalize Request').first().json.patient.firstName }}",
+          "lastName": "={{ $('Normalize Request').first().json.patient.lastName }}",
+          "phoneNumber": "={{ $('Normalize Request').first().json.patient.phone }}",
+          "leadStatus": "NEW"
+        }
+      },
+      "id": "9b660248-0608-4f76-904c-749fd5cd2b5a",
+      "name": "Upsert HubSpot Contact",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2.1,
+      "position": [
+        1760,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "from": "+15555550100",
+        "to": "={{ $('Normalize Request').first().json.patient.phone }}",
+        "message": "={{ $('Normalize Request').first().json.smsBody }}",
+        "options": {}
+      },
+      "id": "761929b0-2cc6-488c-83ee-55943126f9a7",
+      "name": "Send SMS Confirmation",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Code node: \"Build Booking Reply\" (mode: Run Once for All Items)\n// CRM and SMS nodes are set to \"continue on error\", so check them for failures\n// and surface warnings instead of failing the whole booking.\n\nconst req = $('Normalize Request').first().json;\nconst event = $('Create Calendar Event').first().json;\nconst crm = $('Upsert HubSpot Contact').first().json;\nconst sms = $('Send SMS Confirmation').first().json;\n\nconst warnings = [];\nif (crm.error) warnings.push('crm_sync_failed');\nif (sms.error) warnings.push('sms_failed');\n\nconst start = DateTime.fromISO(req.rangeStart, { zone: req.timezone });\nconst when = start.toFormat(\"cccc, LLLL d 'at' h:mm a\").replace(':00', '');\n\nlet reply = `You're all set, ${req.patient.firstName}. Your ${req.service} is booked for ${when}.`;\nreply += warnings.includes('sms_failed')\n  ? ' Our team will call or text you to confirm.'\n  : ' You will get a text confirmation shortly.';\n\nreturn [{\n  json: {\n    ok: true,\n    reply,\n    warnings,\n    data: { eventId: event.id, start: req.rangeStart, end: req.rangeEnd, service: req.service },\n  },\n}];\n"
+      },
+      "id": "7a58b539-34a9-479f-8e88-0056c7234fe1",
+      "name": "Build Booking Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Code node: \"Format Response\" (mode: Run Once for All Items)\n// Shapes the reply for whoever called the webhook.\n// Retell passes the response body to the LLM as text: keep it short, lead with `result`.\n// Vapi expects: { results: [{ toolCallId, result }] }\n\nconst req = $('Normalize Request').first().json;\nconst r = $input.first().json;\n\nif (req.source === 'retell') {\n  return [{ json: { body: { result: r.reply, ok: r.ok, data: r.data || null } } }];\n}\n\nif (req.source === 'vapi') {\n  return [{ json: { body: { results: [{ toolCallId: req.toolCallId, result: r.reply }] } } }];\n}\n\nreturn [{\n  json: {\n    body: { ok: r.ok, action: req.action, reply: r.reply, data: r.data || null, warnings: r.warnings || [] },\n  },\n}];\n"
+      },
+      "id": "c927f659-e69d-4094-b073-1836bf6c2a6a",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "ae2d7b4c-78f3-4667-a7e7-4ea64be5364d",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## AI Receptionist – Booking\nOne webhook for the voice agent's tools.\n- Accepts Vapi tool-calls **or** `{action, args}` JSON\n- Re-checks the slot before booking (no double-booking)\n- HubSpot + Twilio continue on error → returned as `warnings`\n\n**After import:** re-select credentials and calendar, set the Twilio *from* number, set Settings → Error workflow.",
+        "height": 260,
+        "width": 420
+      },
+      "id": "7dbb7782-f698-4652-8f88-099d6bbf0867",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -40
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Request": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Route by Action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Action": {
+      "main": [
+        [
+          {
+            "node": "Get Day Events",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Events In Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Day Events": {
+      "main": [
+        [
+          {
+            "node": "Compute Free Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Events In Slot": {
+      "main": [
+        [
+          {
+            "node": "Detect Conflict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Conflict": {
+      "main": [
+        [
+          {
+            "node": "Slot Free?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot Free?": {
+      "main": [
+        [
+          {
+            "node": "Create Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Conflict Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Upsert HubSpot Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert HubSpot Contact": {
+      "main": [
+        [
+          {
+            "node": "Send SMS Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send SMS Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Build Booking Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Reply": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Free Slots": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Conflict Reply": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Booking Reply": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Chicago",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "tags": []
+}

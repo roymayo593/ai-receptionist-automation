@@ -1,0 +1,61 @@
+{
+  "_comment": "Tool (function) definitions for the voice agent. In Retell add each as a Custom Function (see retell-setup.md) using the same name, description and parameters, with the n8n production webhook as the URL. In Vapi create each as a Function tool with that Server URL. Both tools hit the same webhook; n8n routes on the function name.",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "check_availability",
+        "description": "Get open appointment times for a service on a given date at Maple Grove Dental. Call this before offering any times to the caller.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "date": {
+              "type": "string",
+              "description": "The requested date in YYYY-MM-DD format, in the clinic's local time (Central Time)."
+            },
+            "service": {
+              "type": "string",
+              "enum": ["checkup", "cleaning", "whitening", "consultation", "emergency"],
+              "description": "The type of visit."
+            }
+          },
+          "required": ["date", "service"]
+        }
+      },
+      "server": { "url": "https://YOUR-N8N-INSTANCE/webhook/receptionist" }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "book_appointment",
+        "description": "Book an appointment after the caller has confirmed the service, time, name, phone and email out loud.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "string",
+              "description": "Appointment start in local clinic time, format YYYY-MM-DDTHH:mm (e.g. 2026-12-10T10:00). Must be one of the times returned by check_availability."
+            },
+            "service": {
+              "type": "string",
+              "enum": ["checkup", "cleaning", "whitening", "consultation", "emergency"]
+            },
+            "first_name": { "type": "string" },
+            "last_name": { "type": "string" },
+            "phone": {
+              "type": "string",
+              "description": "Caller's mobile number. US numbers may be given as 10 digits."
+            },
+            "email": { "type": "string", "description": "Caller's email address, as confirmed letter by letter." },
+            "notes": {
+              "type": "string",
+              "description": "Short reason for visit in the caller's words, e.g. 'sensitivity on lower left'. No medical history."
+            }
+          },
+          "required": ["start", "service", "first_name", "last_name", "phone", "email"]
+        }
+      },
+      "server": { "url": "https://YOUR-N8N-INSTANCE/webhook/receptionist" }
+    }
+  ]
+}

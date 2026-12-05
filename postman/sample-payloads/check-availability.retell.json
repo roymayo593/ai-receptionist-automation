@@ -1,0 +1,5 @@
+{
+  "call": { "call_id": "retell_demo_001", "call_type": "web_call", "agent_id": "agent_demo" },
+  "name": "check_availability",
+  "args": { "date": "2026-12-16", "service": "checkup" }
+}

@@ -1,0 +1,4 @@
+{
+  "action": "check_availability",
+  "args": { "date": "2026-12-15", "service": "cleaning" }
+}

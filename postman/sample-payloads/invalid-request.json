@@ -1,0 +1,4 @@
+{
+  "action": "book_appointment",
+  "args": { "start": "2026-12-20T10:00", "service": "root canal", "first_name": "Alex", "phone": "555", "email": "alex@" }
+}
