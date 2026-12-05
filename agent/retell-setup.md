@@ -1,6 +1,6 @@
 # Retell AI Setup (free)
 
-Retell gives **$10 in free credits at sign-up**, which covers roughly 30–100 minutes of test calls depending on the voice and LLM you pick. **Don't buy a phone number** (that needs a card). Test with the dashboard's built-in web call (**Test Audio**), and use it to record the demo video.
+Retell gives **$10 in free credits at sign-up**, which covers roughly 30–100 minutes of test calls depending on the voice and LLM you pick. **Don't buy a phone number** (that needs a card). Test with the dashboard's built-in web call (**Test Audio**).
 
 ## 1. Create the agent
 1. Dashboard → **Agents → Create an agent → Single Prompt Agent**.
@@ -36,6 +36,3 @@ Retell POSTs `{ "call": {...}, "name": "<function>", "args": {...} }`. The n8n w
 - Use **Test LLM** (text chat, uses almost no credits) first to check the conversation logic.
 - Then use **Test Audio** (web call) for real voice tests from `docs/03-test-plan.md`, section B.
 - Each call's **history** shows the transcript and the function calls with their arguments and responses. Use it alongside n8n's Executions when troubleshooting.
-
-## 5. Record the demo
-Screen-record a **Test Audio** call that books an appointment. Then show the Google Calendar event, the HubSpot contact and the n8n execution.

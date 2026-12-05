@@ -2,8 +2,6 @@
 
 An end-to-end **AI receptionist implementation** for a fictional dental clinic, *Maple Grove Dental* (Austin, TX). It is built the way a client rollout would be: discovery, requirements, agent configuration, integrations, testing, go-live SOP and a troubleshooting guide.
 
-> 🎥 **Demo video:** _add your Loom link here_. It shows a live Retell web call that checks availability, books an appointment, creates the CRM contact and sends an SMS confirmation.
-
 ---
 
 ## What it does
